@@ -1,8 +1,10 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadIcon } from '@/options/icon';
+import { downloadIcon, handleIcon } from '@/options/icon';
+import { DEFAULT_PAKE_OPTIONS } from '@/defaults';
 import { getIconSourcePriority } from '@/utils/icon-source';
 
 const downloadedIconPaths: string[] = [];
@@ -46,6 +48,32 @@ describe('icon source priority', () => {
 });
 
 describe('downloadIcon', () => {
+  it('uses the default icon for local HTML inputs without fetching favicon', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-icon-local-'));
+    const localHtmlPath = path.join(tempDir, 'index.html');
+    fs.writeFileSync(localHtmlPath, '<html></html>');
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const iconPath = await handleIcon(
+        {
+          ...DEFAULT_PAKE_OPTIONS,
+          identifier: 'com.pake.local-icon-test',
+          icon: '',
+          name: 'LocalIconTest',
+        },
+        localHtmlPath,
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(iconPath).toContain('src-tauri');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('accepts svg icons when the response advertises image/svg+xml', async () => {
     const svg = `
       <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">

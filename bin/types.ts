@@ -211,6 +211,9 @@ export interface PakeTauriConfig {
     trayIcon?: unknown;
     [key: string]: unknown;
   };
-  build?: unknown;
+  build?: {
+    frontendDist?: string;
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }

@@ -116,11 +116,13 @@ Configure window properties in `pake.json`:
 
 ## Static File Packaging
 
-Package local HTML/CSS/JS files:
+Package a local static site by pointing Pake at the built HTML entry file:
 
 ```bash
 pake ./my-app/index.html --name my-static-app --use-local-file
 ```
+
+The entry must be an existing local HTML file. Pake copies the entry file's folder into the app resources and loads that entry offline, so relative assets should be placed inside the same folder. Pake does not run a frontend build command, rewrite links, download remote assets, or snapshot online webpages. Remote CDNs, APIs, and login services will still require network access.
 
 Requirements: Pake CLI >= 3.0.0
 

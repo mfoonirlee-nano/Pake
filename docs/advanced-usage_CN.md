@@ -116,11 +116,13 @@ fn handle_scroll(scroll_y: f64, scroll_x: f64) {
 
 ## 静态文件打包
 
-打包本地 HTML/CSS/JS 文件：
+通过指向已构建的 HTML 入口文件来打包本地静态站点：
 
 ```bash
 pake ./my-app/index.html --name my-static-app --use-local-file
 ```
+
+入口必须是已存在的本地 HTML 文件。Pake 会把入口文件所在目录复制到应用资源中并离线加载该入口，因此相对路径资源应放在同一目录内。Pake 不会执行前端构建命令、重写链接、下载远程资源或抓取在线网页快照。远程 CDN、接口和登录服务仍需要网络访问。
 
 要求：Pake CLI >= 3.0.0
 

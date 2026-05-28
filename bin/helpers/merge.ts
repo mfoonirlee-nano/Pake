@@ -64,6 +64,13 @@ type PlatformIconInfo = {
   message: string;
 };
 
+type PrepareLocalStaticAssetsOptions = {
+  frontendDist?: string;
+  tauriRootDirectory?: string;
+};
+
+const LOCAL_STATIC_FRONTEND_DIST = '.pake/frontend-dist';
+
 function asSupportedPlatform(platform: NodeJS.Platform): SupportedPlatform {
   if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') {
     throw new Error(
@@ -99,40 +106,119 @@ async function copyTemplateConfigs(): Promise<void> {
   );
 }
 
+function toTauriAssetPath(filePath: string): string {
+  return filePath.split(path.sep).join('/');
+}
+
+function resolveFrontendDistPath(
+  frontendDist: string,
+  tauriRootDirectory = path.join(npmDirectory, 'src-tauri'),
+): string {
+  return path.isAbsolute(frontendDist)
+    ? frontendDist
+    : path.resolve(tauriRootDirectory, frontendDist);
+}
+
+function isSameOrInsidePath(
+  candidatePath: string,
+  parentPath: string,
+): boolean {
+  const relativePath = path.relative(parentPath, candidatePath);
+  return (
+    relativePath === '' ||
+    (!!relativePath &&
+      !relativePath.startsWith('..') &&
+      !path.isAbsolute(relativePath))
+  );
+}
+
+async function copyDirectoryContents(
+  sourceDirectory: string,
+  destinationDirectory: string,
+): Promise<void> {
+  await fsExtra.ensureDir(destinationDirectory);
+
+  const entries = await fsExtra.readdir(sourceDirectory);
+  await Promise.all(
+    entries.map(async (entry) => {
+      const sourcePath = path.join(sourceDirectory, entry);
+
+      if (isSameOrInsidePath(sourcePath, destinationDirectory)) {
+        return;
+      }
+
+      const destinationPath = path.join(destinationDirectory, entry);
+      const sourceStats = await fsExtra.lstat(sourcePath);
+
+      if (sourceStats.isDirectory()) {
+        await copyDirectoryContents(sourcePath, destinationPath);
+        return;
+      }
+
+      await fsExtra.copy(sourcePath, destinationPath, { overwrite: true });
+    }),
+  );
+}
+
+export async function prepareLocalStaticAssets(
+  entryPath: string,
+  copySiteDirectory: boolean,
+  tauriConf: PakeTauriConfig,
+  options: PrepareLocalStaticAssetsOptions = {},
+): Promise<void> {
+  const resolvedEntryPath = path.resolve(entryPath);
+  const entryStats = await fsExtra.stat(resolvedEntryPath).catch(() => null);
+
+  if (!entryStats?.isFile()) {
+    throw new Error(
+      `Local static packaging requires an existing file: ${entryPath}`,
+    );
+  }
+
+  const staticRootDirectory = path.dirname(resolvedEntryPath);
+  const frontendDist = options.frontendDist ?? LOCAL_STATIC_FRONTEND_DIST;
+  const frontendDistPath = resolveFrontendDistPath(
+    frontendDist,
+    options.tauriRootDirectory,
+  );
+  const entryAssetPath = toTauriAssetPath(
+    path.relative(staticRootDirectory, resolvedEntryPath),
+  );
+
+  tauriConf.build = {
+    ...(tauriConf.build ?? {}),
+    frontendDist,
+  };
+
+  await fsExtra.emptyDir(frontendDistPath);
+
+  if (copySiteDirectory) {
+    await copyDirectoryContents(staticRootDirectory, frontendDistPath);
+  } else {
+    await fsExtra.copy(
+      resolvedEntryPath,
+      path.join(frontendDistPath, entryAssetPath),
+      { overwrite: true },
+    );
+  }
+
+  tauriConf.pake.windows[0].url = entryAssetPath;
+  tauriConf.pake.windows[0].url_type = 'local';
+}
+
 async function handleLocalFile(
   url: string,
   useLocalFile: boolean,
   tauriConf: PakeTauriConfig,
 ): Promise<void> {
   const pathExists = await fsExtra.pathExists(url);
-  if (pathExists) {
-    logger.warn('✼ Your input might be a local file.');
-
-    const fileName = path.basename(url);
-    const dirName = path.dirname(url);
-    const distDir = path.join(npmDirectory, 'dist');
-    const distBakDir = path.join(npmDirectory, 'dist_bak');
-
-    if (!useLocalFile) {
-      const urlPath = path.join(distDir, fileName);
-      await fsExtra.copy(url, urlPath);
-    } else {
-      fsExtra.moveSync(distDir, distBakDir, { overwrite: true });
-      fsExtra.copySync(dirName, distDir, { overwrite: true });
-
-      const filesToCopyBack = ['cli.js'];
-      await Promise.all(
-        filesToCopyBack.map((file) =>
-          fsExtra.copy(path.join(distBakDir, file), path.join(distDir, file)),
-        ),
-      );
-    }
-
-    tauriConf.pake.windows[0].url = fileName;
-    tauriConf.pake.windows[0].url_type = 'local';
-  } else {
+  if (!pathExists) {
     tauriConf.pake.windows[0].url_type = 'web';
+    return;
   }
+
+  logger.warn('✼ Your input might be a local file.');
+  await prepareLocalStaticAssets(url, useLocalFile, tauriConf);
 }
 
 async function mergeLinuxConfig(

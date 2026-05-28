@@ -471,6 +471,7 @@ function buildWindowConfigOverrides(options, platform = asSupportedPlatform(proc
         new_window: options.newWindow,
     };
 }
+const LOCAL_STATIC_FRONTEND_DIST = '.pake/frontend-dist';
 function asSupportedPlatform(platform) {
     if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') {
         throw new Error(`Pake only supports win32, darwin, and linux; detected '${platform}'.`);
@@ -496,30 +497,70 @@ async function copyTemplateConfigs() {
         }
     }));
 }
-async function handleLocalFile(url, useLocalFile, tauriConf) {
-    const pathExists = await fsExtra.pathExists(url);
-    if (pathExists) {
-        logger.warn('✼ Your input might be a local file.');
-        const fileName = path.basename(url);
-        const dirName = path.dirname(url);
-        const distDir = path.join(npmDirectory, 'dist');
-        const distBakDir = path.join(npmDirectory, 'dist_bak');
-        if (!useLocalFile) {
-            const urlPath = path.join(distDir, fileName);
-            await fsExtra.copy(url, urlPath);
+function toTauriAssetPath(filePath) {
+    return filePath.split(path.sep).join('/');
+}
+function resolveFrontendDistPath(frontendDist, tauriRootDirectory = path.join(npmDirectory, 'src-tauri')) {
+    return path.isAbsolute(frontendDist)
+        ? frontendDist
+        : path.resolve(tauriRootDirectory, frontendDist);
+}
+function isSameOrInsidePath(candidatePath, parentPath) {
+    const relativePath = path.relative(parentPath, candidatePath);
+    return (relativePath === '' ||
+        (!!relativePath &&
+            !relativePath.startsWith('..') &&
+            !path.isAbsolute(relativePath)));
+}
+async function copyDirectoryContents(sourceDirectory, destinationDirectory) {
+    await fsExtra.ensureDir(destinationDirectory);
+    const entries = await fsExtra.readdir(sourceDirectory);
+    await Promise.all(entries.map(async (entry) => {
+        const sourcePath = path.join(sourceDirectory, entry);
+        if (isSameOrInsidePath(sourcePath, destinationDirectory)) {
+            return;
         }
-        else {
-            fsExtra.moveSync(distDir, distBakDir, { overwrite: true });
-            fsExtra.copySync(dirName, distDir, { overwrite: true });
-            const filesToCopyBack = ['cli.js'];
-            await Promise.all(filesToCopyBack.map((file) => fsExtra.copy(path.join(distBakDir, file), path.join(distDir, file))));
+        const destinationPath = path.join(destinationDirectory, entry);
+        const sourceStats = await fsExtra.lstat(sourcePath);
+        if (sourceStats.isDirectory()) {
+            await copyDirectoryContents(sourcePath, destinationPath);
+            return;
         }
-        tauriConf.pake.windows[0].url = fileName;
-        tauriConf.pake.windows[0].url_type = 'local';
+        await fsExtra.copy(sourcePath, destinationPath, { overwrite: true });
+    }));
+}
+async function prepareLocalStaticAssets(entryPath, copySiteDirectory, tauriConf, options = {}) {
+    const resolvedEntryPath = path.resolve(entryPath);
+    const entryStats = await fsExtra.stat(resolvedEntryPath).catch(() => null);
+    if (!entryStats?.isFile()) {
+        throw new Error(`Local static packaging requires an existing file: ${entryPath}`);
+    }
+    const staticRootDirectory = path.dirname(resolvedEntryPath);
+    const frontendDist = options.frontendDist ?? LOCAL_STATIC_FRONTEND_DIST;
+    const frontendDistPath = resolveFrontendDistPath(frontendDist, options.tauriRootDirectory);
+    const entryAssetPath = toTauriAssetPath(path.relative(staticRootDirectory, resolvedEntryPath));
+    tauriConf.build = {
+        ...(tauriConf.build ?? {}),
+        frontendDist,
+    };
+    await fsExtra.emptyDir(frontendDistPath);
+    if (copySiteDirectory) {
+        await copyDirectoryContents(staticRootDirectory, frontendDistPath);
     }
     else {
-        tauriConf.pake.windows[0].url_type = 'web';
+        await fsExtra.copy(resolvedEntryPath, path.join(frontendDistPath, entryAssetPath), { overwrite: true });
     }
+    tauriConf.pake.windows[0].url = entryAssetPath;
+    tauriConf.pake.windows[0].url_type = 'local';
+}
+async function handleLocalFile(url, useLocalFile, tauriConf) {
+    const pathExists = await fsExtra.pathExists(url);
+    if (!pathExists) {
+        tauriConf.pake.windows[0].url_type = 'web';
+        return;
+    }
+    logger.warn('✼ Your input might be a local file.');
+    await prepareLocalStaticAssets(url, useLocalFile, tauriConf);
 }
 async function mergeLinuxConfig(options, name, tauriConf, linuxBinaryName) {
     const linuxBundle = tauriConf.bundle.linux;
@@ -1465,7 +1506,7 @@ const LOCAL_HOST_SUFFIXES = [
     '.home',
     '.localdomain',
 ];
-const IPV4_ADDRESS_PATTERN = /^(\d{1,3}\.){3}\d{1,3}$/;
+const IPV4_ADDRESS_PATTERN$1 = /^(\d{1,3}\.){3}\d{1,3}$/;
 function normalize(value) {
     return value.trim().toLowerCase();
 }
@@ -1489,7 +1530,7 @@ function isLikelyLocalHostname(hostname) {
         return false;
     }
     return (normalizedHostname === 'localhost' ||
-        IPV4_ADDRESS_PATTERN.test(normalizedHostname) ||
+        IPV4_ADDRESS_PATTERN$1.test(normalizedHostname) ||
         normalizedHostname.includes(':') ||
         !normalizedHostname.includes('.') ||
         LOCAL_HOST_SUFFIXES.some((suffix) => normalizedHostname.endsWith(suffix)));
@@ -2045,8 +2086,9 @@ async function handleIcon(options, url) {
             return localIconPath;
         }
     }
+    const isLocalInput = url ? await fsExtra.pathExists(url) : false;
     // Try favicon from website
-    if (url && options.name) {
+    if (url && options.name && !isLocalInput) {
         const faviconPath = await tryGetFavicon(url, options.name);
         if (faviconPath)
             return faviconPath;
@@ -2235,6 +2277,8 @@ async function saveIconFile(iconData, extension) {
     return originalIconPath;
 }
 
+const EXPLICIT_PROTOCOL_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
+const IPV4_ADDRESS_PATTERN = /^(\d{1,3}\.){3}\d{1,3}$/;
 // Extracts the domain from a given URL.
 function getDomain(inputUrl) {
     try {
@@ -2255,19 +2299,33 @@ function getDomain(inputUrl) {
 }
 // Appends 'https://' protocol to the URL if not present.
 function appendProtocol(inputUrl) {
-    try {
-        new URL(inputUrl);
+    if (EXPLICIT_PROTOCOL_PATTERN.test(inputUrl)) {
         return inputUrl;
     }
-    catch {
-        return `https://${inputUrl}`;
+    return `https://${inputUrl}`;
+}
+function isSupportedWebUrl(url, allowDotlessHostname) {
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return false;
     }
+    const hostname = url.hostname.toLowerCase();
+    const hostnameParts = hostname.split('.');
+    const isDomainHostname = hostnameParts.length > 1 && hostnameParts.every((part) => part.length > 0);
+    return (hostname === 'localhost' ||
+        IPV4_ADDRESS_PATTERN.test(hostname) ||
+        hostname.includes(':') ||
+        isDomainHostname ||
+        allowDotlessHostname);
 }
 // Normalizes the URL by ensuring it has a protocol and is valid.
 function normalizeUrl(urlToNormalize) {
+    const hasExplicitProtocol = EXPLICIT_PROTOCOL_PATTERN.test(urlToNormalize);
     const urlWithProtocol = appendProtocol(urlToNormalize);
     try {
-        new URL(urlWithProtocol);
+        const normalizedUrl = new URL(urlWithProtocol);
+        if (!isSupportedWebUrl(normalizedUrl, hasExplicitProtocol)) {
+            throw new Error('Only http(s) URLs with a valid hostname are supported');
+        }
         return urlWithProtocol;
     }
     catch (err) {

@@ -477,7 +477,9 @@ Set the Windows Installer language. Options include `zh-CN`, `ja-JP`, More at [T
 
 #### [use-local-file]
 
-Enable recursive copying. When the URL is a local file path, enabling this option will copy the folder containing the file specified in the URL, as well as all sub-files, to the Pake static folder. This is disabled by default.
+Package a local static site. The input must be an existing local HTML file; Pake uses that file's folder as the static resource root, copies it into the Tauri app resources, and loads the entry file offline. Relative CSS, JavaScript, image, and other assets should live inside the same folder.
+
+This does not run `npm build`, rewrite links, download remote assets, or snapshot online webpages. If the HTML references a CDN, API, login service, or any other remote resource, the packaged app will still need network access for that resource.
 
 ```shell
 --use-local-file

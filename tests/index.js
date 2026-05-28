@@ -649,25 +649,59 @@ class PakeTestRunner {
 
   async runLocalFileTest() {
     await this.runTest("Local File Build Handling", async () => {
-      const testFile = path.join(config.PROJECT_ROOT, "test-local.html");
+      const testSiteDir = path.join(config.PROJECT_ROOT, "test-local-site");
+      const testFile = path.join(testSiteDir, "index.html");
+      const testAsset = path.join(testSiteDir, "assets", "app.js");
+      fs.mkdirSync(path.dirname(testAsset), { recursive: true });
       fs.writeFileSync(
         testFile,
         "<html><body><h1>Hello Pake</h1></body></html>",
       );
-      this.trackTempFile(testFile);
+      fs.writeFileSync(testAsset, "window.localSiteLoaded = true;");
+      this.trackTempDir(testSiteDir);
 
-      try {
-        const command = `node "${config.CLI_PATH}" "${testFile}" --name "LocalApp" --debug`;
-        // We just verify it accepts the local file path
-        execSync(`echo "n" | timeout 5s ${command} || true`, {
-          encoding: "utf8",
-          timeout: 8000,
+      return new Promise((resolve) => {
+        const child = spawn(
+          "node",
+          [
+            config.CLI_PATH,
+            testFile,
+            "--name",
+            "LocalApp",
+            "--use-local-file",
+            "--debug",
+          ],
+          {
+            cwd: config.PROJECT_ROOT,
+            stdio: ["pipe", "pipe", "pipe"],
+          },
+        );
+
+        let output = "";
+        let resolved = false;
+
+        const finish = () => {
+          if (resolved) return;
+          resolved = true;
+          child.kill("SIGTERM");
+          resolve(!output.includes("Invalid URL"));
+        };
+
+        child.stdout.on("data", (data) => {
+          output += data.toString();
         });
-        return true;
-      } catch (error) {
-        // Validation failure is what we want to catch (if it rejected local files)
-        return !error.message.includes("Invalid URL");
-      }
+        child.stderr.on("data", (data) => {
+          output += data.toString();
+        });
+        child.on("close", finish);
+        child.on("error", (error) => {
+          output += error.message;
+          finish();
+        });
+
+        child.stdin.end("n\n");
+        setTimeout(finish, 5000);
+      });
     });
   }
 

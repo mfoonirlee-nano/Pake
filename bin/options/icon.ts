@@ -393,8 +393,10 @@ export async function handleIcon(
     }
   }
 
+  const isLocalInput = url ? await fsExtra.pathExists(url) : false;
+
   // Try favicon from website
-  if (url && options.name) {
+  if (url && options.name && !isLocalInput) {
     const faviconPath = await tryGetFavicon(url, options.name);
     if (faviconPath) return faviconPath;
   }

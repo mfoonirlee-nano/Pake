@@ -475,7 +475,9 @@ pake https://chat.example.com --name ChatApp --multi-window
 
 #### [use-local-file]
 
-当 `url` 为本地文件路径时，如果启用此选项，则会递归地将 `url` 路径文件所在的文件夹及其所有子文件复制到 Pake 的静态文件夹。默认不启用。
+打包本地静态站点。输入必须是已存在的本地 HTML 文件；Pake 会把该文件所在目录作为静态资源根复制到 Tauri 应用资源中，并离线加载这个入口文件。相对路径引用的 CSS、JavaScript、图片等资源应放在同一目录内。
+
+此功能不会执行 `npm build`、不会重写链接、不会下载远程资源，也不会抓取在线网页快照。如果 HTML 引用了 CDN、接口、登录服务或其他远程资源，打包后的应用仍需要网络访问这些资源。
 
 ```shell
 --use-local-file
